@@ -37,12 +37,15 @@ router.get('/admin/metrics',requireAuth,requireRole('admin'),async(_req,res,next
 }catch(e){next(e);}});
 router.patch('/:id/status',requireAuth,requireRole('admin'),async(req,res,next)=>{try{
  const status=req.body?.status,paymentStatus=req.body?.paymentStatus;
- if(!['processing','fulfilled','failed','cancelled'].includes(status))return res.status(400).json({error:'Choose a valid order status.'});
+ if(status!==undefined&&!['processing','fulfilled','failed','cancelled'].includes(status))return res.status(400).json({error:'Choose a valid order status.'});
  if(paymentStatus!==undefined&&!['unpaid','pending','paid','refunded'].includes(paymentStatus))return res.status(400).json({error:'Choose a valid payment status.'});
+ if(status===undefined&&paymentStatus===undefined)return res.status(400).json({error:'Choose an order or payment update.'});
  if(status==='fulfilled'&&paymentStatus!=='paid')return res.status(400).json({error:'Confirm payment with your payment provider before marking this order fulfilled.'});
- const r=await pool.query('UPDATE bundle_orders SET status=$1,payment_status=COALESCE($2,payment_status),updated_at=NOW() WHERE id=$3 RETURNING id,tracking_code,status,payment_status',[status,paymentStatus??null,req.params.id]);if(!r.rowCount)return res.status(404).json({error:'Order not found.'});
- const notes={processing:'Your order is being processed.',fulfilled:'Your order has been marked as delivered by the store.',failed:'The store could not complete this order. Please contact support.',cancelled:'This order has been cancelled.'};
- await pool.query('INSERT INTO order_status_events(order_id,status,note) VALUES($1,$2,$3)',[req.params.id,status,notes[status]]);
+ const r=await pool.query('UPDATE bundle_orders SET status=COALESCE($1,status),payment_status=COALESCE($2,payment_status),updated_at=NOW() WHERE id=$3 RETURNING id,tracking_code,status,payment_status',[status??null,paymentStatus??null,req.params.id]);if(!r.rowCount)return res.status(404).json({error:'Order not found.'});
+ if(status!==undefined){
+  const notes={processing:'Your order is being processed.',fulfilled:'Your order has been marked as delivered by the store.',failed:'The store could not complete this order. Please contact support.',cancelled:'This order has been cancelled.'};
+  await pool.query('INSERT INTO order_status_events(order_id,status,note) VALUES($1,$2,$3)',[req.params.id,status,notes[status]]);
+ }
  res.json({success:true,order:r.rows[0]});
 }catch(e){next(e);}});
 router.post('/support',requireAuth,async(req,res,next)=>{try{
