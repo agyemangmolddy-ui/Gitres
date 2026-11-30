@@ -19,8 +19,8 @@ async function load() {
       featured.innerHTML = '<div class="catalogue-empty"><span class="empty-icon"><i class="fa-solid fa-box-open"></i></span><strong>No bundles are available just yet</strong><p>Our team is preparing the live bundle catalogue. Please check back soon.</p></div>';
       return;
     }
-    featured.innerHTML = bundles.slice(0, 6).map(bundle =>
-      '<article class="preview-card"><div class="preview-card-icon"><i class="fa-solid fa-sim-card"></i></div><span class="preview-category">' + esc(bundle.network) + '</span><h3>' + esc(bundle.bundle_size) + '</h3><p>' + esc(bundle.validity_label || 'Validity details available at checkout') + '</p><div class="preview-meta"><span>Mobile data</span><strong>' + money(bundle.price) + '</strong></div></article>'
+    featured.innerHTML = bundles.map(bundle =>
+      '<article class="preview-card"><div class="preview-card-icon"><i class="fa-solid fa-sim-card"></i></div><span class="preview-category">' + esc(bundle.network) + '</span><h3>' + esc(bundle.bundle_size) + '</h3><p>' + esc(bundle.validity_label || 'Validity details unavailable') + '</p><div class="preview-meta"><span>Mobile data</span><strong>' + money(bundle.price) + '</strong></div></article>'
     ).join('');
   } catch {
     featured.innerHTML = '<div class="catalogue-empty"><span class="empty-icon"><i class="fa-solid fa-cloud-arrow-down"></i></span><strong>Bundle catalogue unavailable</strong><p>Please try again later. No sample packages are shown.</p></div>';
