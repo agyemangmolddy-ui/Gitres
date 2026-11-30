@@ -1,7 +1,22 @@
 const express=require('express');
 const {pool}=require('../lib/db');
 const {requireAuth,requireRole}=require('../lib/auth');
+const ghDataConnect=require('../lib/gh-data-connect');
 const router=express.Router();
+
+async function syncSupplierStatus(order){
+ if(!order.provider_reference||!['pending','processing'].includes(order.status))return;
+ try{
+  const result=await ghDataConnect.checkStatus(order.provider_reference);
+  if(!result?.success||!result.data?.status)return;
+  const providerStatus=String(result.data.status).toLowerCase();
+  const nextStatus=providerStatus==='completed'?'fulfilled':providerStatus==='failed'?'failed':['pending','processing'].includes(providerStatus)?'processing':null;
+  if(!nextStatus||nextStatus===order.status)return;
+  const note=nextStatus==='fulfilled'?'GH Data Connect confirmed that the bundle was delivered.':nextStatus==='failed'?'GH Data Connect reported that delivery failed.':'GH Data Connect is processing the bundle.';
+  await pool.query('UPDATE bundle_orders SET status=$1,provider_response=$2::jsonb,updated_at=NOW() WHERE id=$3',[nextStatus,JSON.stringify(result),order.id]);
+  await pool.query('INSERT INTO order_status_events(order_id,status,note) VALUES($1,$2,$3)',[order.id,nextStatus,note]);
+ }catch(error){console.warn('GH Data Connect status check failed:',error.message);}
+}
 const phonePattern=/^(?:\\+233|0)(?:2[0-9]|5[0-9])[0-9]{7}$/;
 
 router.get('/estimate',requireAuth,async(_req,res,next)=>{try{
@@ -19,7 +34,9 @@ router.post('/',requireAuth,async(req,res,next)=>{try{
  res.status(201).json({success:true,order,message:'Your order has been received. Keep your tracking number to follow its progress.'});
 }catch(e){next(e);}});
 router.get('/mine',requireAuth,async(req,res,next)=>{try{
- const r=await pool.query(`SELECT o.id,o.tracking_code,o.network,o.bundle_size,o.price,o.recipient_phone,o.status,o.payment_status,o.created_at,o.updated_at,(SELECT e.note FROM order_status_events e WHERE e.order_id=o.id ORDER BY e.created_at DESC LIMIT 1) AS latest_update,(SELECT e.created_at FROM order_status_events e WHERE e.order_id=o.id ORDER BY e.created_at DESC LIMIT 1) AS status_updated_at FROM bundle_orders o WHERE o.customer_id=$1 ORDER BY o.created_at DESC LIMIT 100`,[req.user.id]);
+ let r=await pool.query(`SELECT o.id,o.tracking_code,o.network,o.bundle_size,o.price,o.recipient_phone,o.status,o.payment_status,o.provider_reference,o.created_at,o.updated_at,(SELECT e.note FROM order_status_events e WHERE e.order_id=o.id ORDER BY e.created_at DESC LIMIT 1) AS latest_update,(SELECT e.created_at FROM order_status_events e WHERE e.order_id=o.id ORDER BY e.created_at DESC LIMIT 1) AS status_updated_at FROM bundle_orders o WHERE o.customer_id=$1 ORDER BY o.created_at DESC LIMIT 100`,[req.user.id]);
+ for(const order of r.rows)await syncSupplierStatus(order);
+ r=await pool.query(`SELECT o.id,o.tracking_code,o.network,o.bundle_size,o.price,o.recipient_phone,o.status,o.payment_status,o.provider_reference,o.created_at,o.updated_at,(SELECT e.note FROM order_status_events e WHERE e.order_id=o.id ORDER BY e.created_at DESC LIMIT 1) AS latest_update,(SELECT e.created_at FROM order_status_events e WHERE e.order_id=o.id ORDER BY e.created_at DESC LIMIT 1) AS status_updated_at FROM bundle_orders o WHERE o.customer_id=$1 ORDER BY o.created_at DESC LIMIT 100`,[req.user.id]);
  res.set('Cache-Control','no-store');res.json({success:true,orders:r.rows});
 }catch(e){next(e);}});
 router.get('/mine/:id/events',requireAuth,async(req,res,next)=>{try{
@@ -35,6 +52,26 @@ router.get('/admin/metrics',requireAuth,requireRole('admin'),async(_req,res,next
  const t=await pool.query("SELECT COUNT(*)::int AS open_tickets FROM support_tickets WHERE status IN('open','in_progress')");
  res.set('Cache-Control','no-store');res.json({success:true,metrics:{...r.rows[0],open_tickets:t.rows[0].open_tickets}});
 }catch(e){next(e);}});
+router.post('/:id/fulfil',requireAuth,requireRole('admin'),async(req,res,next)=>{try{
+ const found=await pool.query('SELECT id,tracking_code,network,bundle_size,data_mb,recipient_phone,status,payment_status,provider_reference FROM bundle_orders WHERE id=$1',[req.params.id]);
+ if(!found.rowCount)return res.status(404).json({error:'Order not found.'});
+ const order=found.rows[0];
+ if(order.payment_status!=='paid')return res.status(409).json({error:'Confirm the customer payment before sending this order to the supplier.'});
+ if(order.status==='fulfilled')return res.json({success:true,message:'This order is already marked as delivered.',order});
+ const reference=order.provider_reference||('GITRES-'+(order.tracking_code||order.id));
+ if(!order.provider_reference)await pool.query('UPDATE bundle_orders SET provider_reference=$1 WHERE id=$2',[reference,order.id]);
+ const supplierOrder={...order,provider_reference:reference};
+ const result=await ghDataConnect.purchase(supplierOrder);
+ if(!result?.success){
+  await pool.query('UPDATE bundle_orders SET provider_response=$1::jsonb WHERE id=$2',[JSON.stringify(result||{}),order.id]);
+  return res.status(502).json({error:result?.message||'GH Data Connect did not accept the order. You can retry using the same supplier reference.'});
+ }
+ const providerStatus=String(result.data?.status||'pending').toLowerCase();
+ const nextStatus=providerStatus==='completed'?'fulfilled':providerStatus==='failed'?'failed':'processing';
+ await pool.query('UPDATE bundle_orders SET status=$1,provider_reference=$2,provider_response=$3::jsonb,updated_at=NOW() WHERE id=$4',[nextStatus,reference,JSON.stringify(result),order.id]);
+ await pool.query('INSERT INTO order_status_events(order_id,status,note) VALUES($1,$2,$3)',[order.id,nextStatus,nextStatus==='fulfilled'?'GH Data Connect confirmed delivery.':'Order accepted by GH Data Connect and is awaiting delivery confirmation.']);
+ res.json({success:true,message:'Supplier accepted the order.',supplier:result,order:{id:order.id,tracking_code:order.tracking_code,status:nextStatus,provider_reference:reference}});
+}catch(e){console.error('GH Data Connect purchase failed:',e.message);res.status(e.status||502).json({success:false,error:e.message||'Could not contact GH Data Connect. The same supplier reference will be reused if you retry.'});}});
 router.patch('/:id/status',requireAuth,requireRole('admin'),async(req,res,next)=>{try{
  const status=req.body?.status,paymentStatus=req.body?.paymentStatus;
  if(status!==undefined&&!['processing','fulfilled','failed','cancelled'].includes(status))return res.status(400).json({error:'Choose a valid order status.'});
