@@ -53,7 +53,7 @@ router.get('/admin/metrics',requireAuth,requireRole('admin'),async(_req,res,next
  res.set('Cache-Control','no-store');res.json({success:true,metrics:{...r.rows[0],open_tickets:t.rows[0].open_tickets}});
 }catch(e){next(e);}});
 router.post('/:id/fulfil',requireAuth,requireRole('admin'),async(req,res,next)=>{try{
- const found=await pool.query('SELECT id,tracking_code,network,bundle_size,data_mb,recipient_phone,status,payment_status,provider_reference FROM bundle_orders WHERE id=$1',[req.params.id]);
+ const found=await pool.query('SELECT o.id,o.tracking_code,o.network,o.bundle_size,b.data_mb,o.recipient_phone,o.status,o.payment_status,o.provider_reference FROM bundle_orders o LEFT JOIN telecom_bundles b ON b.id=o.bundle_id WHERE o.id=$1',[req.params.id]);
  if(!found.rowCount)return res.status(404).json({error:'Order not found.'});
  const order=found.rows[0];
  if(order.payment_status!=='paid')return res.status(409).json({error:'Confirm the customer payment before sending this order to the supplier.'});
