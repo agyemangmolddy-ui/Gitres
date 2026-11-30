@@ -43,3 +43,25 @@ CREATE TABLE IF NOT EXISTS bundle_orders (
 );
 CREATE INDEX IF NOT EXISTS bundle_orders_customer_idx ON bundle_orders(customer_id,created_at DESC);
 CREATE INDEX IF NOT EXISTS bundle_orders_status_idx ON bundle_orders(status,created_at DESC);
+
+-- Order tracking, status notifications and customer support.
+ALTER TABLE bundle_orders ADD COLUMN IF NOT EXISTS tracking_code VARCHAR(24);
+UPDATE bundle_orders SET tracking_code='DV-'||UPPER(SUBSTRING(REPLACE(id::text,'-',''),1,10)) WHERE tracking_code IS NULL;
+ALTER TABLE bundle_orders ALTER COLUMN tracking_code SET DEFAULT ('DV-'||UPPER(SUBSTRING(REPLACE(gen_random_uuid()::text,'-',''),1,10)));
+CREATE UNIQUE INDEX IF NOT EXISTS bundle_orders_tracking_code_unique ON bundle_orders(tracking_code);
+CREATE TABLE IF NOT EXISTS order_status_events (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+ order_id UUID NOT NULL REFERENCES bundle_orders(id) ON DELETE CASCADE,
+ status VARCHAR(20) NOT NULL, note VARCHAR(240), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS order_status_events_order_idx ON order_status_events(order_id,created_at DESC);
+CREATE TABLE IF NOT EXISTS support_tickets (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+ customer_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ order_id UUID REFERENCES bundle_orders(id) ON DELETE SET NULL,
+ subject VARCHAR(100) NOT NULL, message VARCHAR(2000) NOT NULL,
+ status VARCHAR(20) NOT NULL DEFAULT 'open' CHECK(status IN ('open','in_progress','resolved','closed')),
+ admin_reply VARCHAR(2000), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS support_tickets_customer_idx ON support_tickets(customer_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS support_tickets_status_idx ON support_tickets(status,created_at DESC);
