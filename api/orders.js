@@ -47,7 +47,15 @@ router.get('/manage',requireAuth,requireRole('admin'),async(_req,res,next)=>{try
  const r=await pool.query(`SELECT o.id,o.tracking_code,o.network,o.bundle_size,o.price,o.recipient_phone,o.status,o.payment_status,o.provider_reference,o.created_at,u.name AS customer_name,u.email AS customer_email FROM bundle_orders o JOIN users u ON u.id=o.customer_id ORDER BY o.created_at DESC LIMIT 200`);
  res.json({success:true,orders:r.rows});
 }catch(e){next(e);}});
-router.get('/wallet-balance',requireAuth,requireRole('admin'),async(_req,res,next)=>{\n try{\n  const result=await ghDataConnect.getWalletBalance();\n  if(!result?.success||!result.data)return res.status(502).json({success:false,error:result?.message||'Supplier did not return wallet balance.'});\n  res.set('Cache-Control','no-store');\n  res.json({success:true,balance:result.data.balance,formattedBalance:result.data.formattedBalance,ishareBalance:result.data.ishareBalance,formattedIshareBalance:result.data.formattedIshareBalance});\n }catch(e){res.status(e.status||502).json({success:false,error:e.message||'Could not retrieve supplier wallet balance.'});}\n});\nrouter.get('/admin/metrics',requireAuth,requireRole('admin'),async(_req,res,next)=>{try{
+router.get('/wallet-balance',requireAuth,requireRole('admin'),async(_req,res,next)=>{
+ try{
+  const result=await ghDataConnect.getWalletBalance();
+  if(!result?.success||!result.data)return res.status(502).json({success:false,error:result?.message||'Supplier did not return wallet balance.'});
+  res.set('Cache-Control','no-store');
+  res.json({success:true,balance:result.data.balance,formattedBalance:result.data.formattedBalance,ishareBalance:result.data.ishareBalance,formattedIshareBalance:result.data.formattedIshareBalance});
+ }catch(e){res.status(e.status||502).json({success:false,error:e.message||'Could not retrieve supplier wallet balance.'});}
+});
+router.get('/admin/metrics',requireAuth,requireRole('admin'),async(_req,res,next)=>{try{
  const r=await pool.query(`SELECT COUNT(*) FILTER(WHERE created_at::date=CURRENT_DATE)::int AS orders_today,COUNT(*) FILTER(WHERE status IN('pending','processing'))::int AS active_orders,COUNT(*) FILTER(WHERE status='fulfilled' AND payment_status='paid')::int AS completed_orders,COALESCE(SUM(price) FILTER(WHERE status='fulfilled' AND payment_status='paid' AND created_at::date=CURRENT_DATE),0)::numeric(12,2) AS sales_today,COALESCE((SELECT AVG(EXTRACT(EPOCH FROM(e.created_at-o.created_at))/60) FROM bundle_orders o JOIN order_status_events e ON e.order_id=o.id AND e.status='fulfilled' WHERE o.payment_status='paid' AND e.created_at>o.created_at),0)::float AS avg_delivery_minutes FROM bundle_orders`);
  const t=await pool.query("SELECT COUNT(*)::int AS open_tickets FROM support_tickets WHERE status IN('open','in_progress')");
  res.set('Cache-Control','no-store');res.json({success:true,metrics:{...r.rows[0],open_tickets:t.rows[0].open_tickets}});
