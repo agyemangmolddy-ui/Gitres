@@ -74,10 +74,10 @@ router.post('/:id/fulfil',requireAuth,requireRole('admin'),async(req,res,next)=>
 }catch(e){console.error('GH Data Connect purchase failed:',e.message);res.status(e.status||502).json({success:false,error:e.message||'Could not contact GH Data Connect. The same supplier reference will be reused if you retry.'});}});
 router.patch('/:id/status',requireAuth,requireRole('admin'),async(req,res,next)=>{try{
  const status=req.body?.status,paymentStatus=req.body?.paymentStatus;
- if(status!==undefined&&!['processing','fulfilled','failed','cancelled'].includes(status))return res.status(400).json({error:'Choose a valid order status.'});
+ if(status!==undefined&&!['processing','failed','cancelled'].includes(status))return res.status(400).json({error:'Choose a valid order status.'});
  if(paymentStatus!==undefined&&!['unpaid','pending','paid','refunded'].includes(paymentStatus))return res.status(400).json({error:'Choose a valid payment status.'});
  if(status===undefined&&paymentStatus===undefined)return res.status(400).json({error:'Choose an order or payment update.'});
- if(status==='fulfilled'&&paymentStatus!=='paid')return res.status(400).json({error:'Confirm payment with your payment provider before marking this order fulfilled.'});
+ if(status==='fulfilled')return res.status(400).json({error:'Only GH Data Connect can confirm an order as delivered.'});
  const r=await pool.query('UPDATE bundle_orders SET status=COALESCE($1,status),payment_status=COALESCE($2,payment_status),updated_at=CASE WHEN $1 IS NOT NULL THEN NOW() ELSE updated_at END WHERE id=$3 RETURNING id,tracking_code,status,payment_status',[status??null,paymentStatus??null,req.params.id]);if(!r.rowCount)return res.status(404).json({error:'Order not found.'});
  if(status!==undefined){
   const notes={processing:'Your order is being processed.',fulfilled:'Your order has been marked as delivered by the store.',failed:'The store could not complete this order. Please contact support.',cancelled:'This order has been cancelled.'};
